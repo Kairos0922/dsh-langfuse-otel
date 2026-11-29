@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 — 2026-11-30
+
+- Configure Langfuse from the bundle's page in **Plugins**: base URL, public
+  key, write-only secret key, environment, and the export switch are edited
+  through DSH's configuration editor and apply without a restart.
+- Remove the environment-file convention and every local default: the package
+  no longer assumes `localhost:3000`, a home-directory credential file, or a
+  personal npm scope. Langfuse Cloud is the fallback base URL; headless
+  deployments can use the standard `LANGFUSE_*` environment variables.
+- Rename the package to `dsh-langfuse-otel` and split the DSH-independent
+  mapping/transport code into `core.js` so the contract test runs on plain
+  Node.js and CI.
+
 ## 0.1.0 — 2026-11-29
 
 Initial public release.
@@ -15,5 +28,3 @@ Initial public release.
   is calculated.
 - Send OpenAI-format conversation input (system/user/developer/assistant with
   `tool_calls`/tool results) and assistant output with reasoning and tool calls.
-- Read credentials from config, `LANGFUSE_*` environment variables, or a local
-  env file (`~/.dsh/langfuse.env` by default); the package ships no secrets.

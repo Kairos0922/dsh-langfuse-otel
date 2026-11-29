@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Langfuse traces",
-    "description": "Export every agent turn to a Langfuse instance: one trace per turn, a generation per model call with model parameters, token usage, and time to first token, and a tool span per tool call. Configure the Langfuse base URL and API keys in the plugin's cordis.patch.yml or a local env file; content is sent only when enabled."
+    "description": "Send one Langfuse trace per agent turn, with model, token usage, latency, and tool calls. Set the Langfuse URL and API keys on this page; only turns produced while export is on are sent."
   }
 }

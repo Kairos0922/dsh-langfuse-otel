@@ -1,12 +1,12 @@
-# dsh-langfuse
+# dsh-langfuse-otel
 
-为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）接入 Langfuse：每个 Agent 回合一条 trace，覆盖 session、user、性能与 token 用量，全部按 Langfuse 4.x 的 OTLP 上报规范发送。
+为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）接入 Langfuse：每个 Agent 回合一条 trace，覆盖 session、user、性能与 token 用量，按 Langfuse 4.x 的 OTLP 上报规范发送。
 
 [English](README.md)
 
 ## 为什么需要它
 
-Langfuse 4.x 只通过 OTLP（`POST /api/public/otel/v1/traces`）接收 trace，没有 OTLP logs 端点；DSH 内置的 session telemetry 输出的是 OTLP **logs**，且需要先提交反馈才会发送，因此无法直接接入。这个插件订阅 DSH 的 `session/event`，把回合、步骤、工具调用映射成 Langfuse 的 trace 模型。
+Langfuse 4.x 只通过 OTLP（`POST /api/public/otel/v1/traces`）接收 trace，没有 OTLP logs 端点；DSH 内置的 session telemetry 输出 OTLP **logs**，且需先提交反馈才发送，无法直接接入。本插件订阅 DSH 的 `session/event`，把回合、步骤、工具调用映射成 Langfuse 的 trace 模型。
 
 ## 上报内容
 
@@ -14,11 +14,11 @@ Langfuse 4.x 只通过 OTLP（`POST /api/public/otel/v1/traces`）接收 trace�
 |---|---|---|
 | **Trace** | 一个回合（`turn/start` … `turn/end`） | 根 observation 类型 `agent`（`agent-turn`），input=用户消息、output=最终回答，tag 含 `dsh`（子代理再加 `subagent`） |
 | **Session** | DSH Session id | 每个 span 都带 `langfuse.session.id`，Sessions 视图按会话归组 |
-| **User** | 默认 OS 用户名（可配 `userId`） | 每个 span 都带 `langfuse.user.id` |
+| **User** | OS 用户名 | 每个 span 都带 `langfuse.user.id` |
 | **性能** | 事件时间戳 | span 起止时间（延迟）+ `langfuse.observation.completion_start_time`（首 token 耗时） |
 | **Token** | 模型返回的 `TokenUsage` | `langfuse.observation.usage_details`，互斥桶 + 求和后的 `total` |
 
-trace 级属性（session、user、trace name、tags、release、environment、version）会写到每个 span 上，保证 Langfuse 的过滤与聚合不丢数据。
+trace 级属性（session、user、trace name、tags、release、environment、version）会写到每个 span 上。
 
 ## Trace 结构
 
@@ -30,64 +30,46 @@ agent-turn            (agent)      一个回合
 └── edit              (tool)
 ```
 
-observation 名称保持稳定、低基数（`agent-turn`、`generate-response`、工具名），回合/步骤编号放在 metadata 中，便于仪表盘和评估器长期匹配。
-
 ## Token 用量，不计算价格
 
-插件只上报 **token 数量**，不计算、不发送美元成本。每个 generation 的 `usage_details` 使用 Langfuse 要求的互斥桶：`input`（未缓存）、`output`（已含 reasoning）、可选的 `cache_read_input_tokens` / `cache_creation_input_tokens`，`total` 为各桶之和。reasoning token 不单独成桶（避免重复计入 output），记录在 `langfuse.observation.metadata.reasoning_tokens`。
+插件只上报 **token 数量**，不计算、不发送美元成本。`usage_details` 使用 Langfuse 要求的互斥桶：`input`（未缓存）、`output`（已含 reasoning）、可选的 `cache_read_input_tokens` / `cache_creation_input_tokens`，`total` 为各桶之和。reasoning token 不单独成桶，记录在 `langfuse.observation.metadata.reasoning_tokens`。
 
 如果希望 Langfuse 显示成本，请在 Langfuse 的 **Project Settings → Models** 中配置模型价格，Langfuse 会用品显的 token 用量推算；插件不会编造价格。
 
 ## 模型输入输出
 
-- generation 的 input 是截至该次调用的完整对话（OpenAI 消息格式）：`system`/`user`/`developer`、带 `tool_calls` 的 assistant、带 `tool_call_id` 的 tool 消息。跨 generation 重复历史是 Langfuse Session 视图串联多轮对话的关键。
-- generation 的 output 是 assistant 消息：可见文本在 `content`，思考内容在 `reasoning`，工具调用在 `tool_calls`（arguments 为 JSON 字符串）。
-- 超长对话按 `maxInputChars` 截断（优先丢弃最旧消息、保留 system），并标记 `input_truncated: true`。
+- generation 的 input 是截至该次调用的完整对话（OpenAI 消息格式）：`system`/`user`/`developer`、带 `tool_calls` 的 assistant、带 `tool_call_id` 的 tool 消息。
+- generation 的 output 是 assistant 消息：可见文本在 `content`，思考内容在 `reasoning`，工具调用在 `tool_calls`。
+- 超长对话按 120k 字符截断（优先丢弃最旧消息、保留 system），并标记 `input_truncated: true`。
 
 ## 环境要求
 
 - DeepSeek Harness `0.2.x`
 - Langfuse `>= 3.22`（已在 `4.88.0` 验证）
 
-## 安装
+## 安装与配置
 
-在 DSH 中打开 **Plugins → Add plugin**，安装 `@kairos0922/dsh-langfuse`；开发时也可以指向本地目录。bundle 会插入 `langfuse-trace` 行并自动启用；开启 HMR 时立即生效，否则重启后生效。
+1. 在 DSH 中打开 **Plugins → Add plugin**，安装 `dsh-langfuse-otel`；bundle 会自动启用。
+2. 在 **Plugins** 中打开该 bundle 的页面，填写：
+   - **服务地址**：Langfuse Cloud 填 `https://cloud.langfuse.com`；自部署填你的地址，例如 `http://localhost:3000`。留空则使用 Langfuse Cloud。
+   - **Public key / Secret key**：在 Langfuse 的 **Settings → API Keys** 创建；secret key 为只写字段，保存后不会回传到浏览器。
+   - **环境**：例如 `development`。
+   - **启用轨迹上报**：总开关。
+3. 保存即可。新回合会出现在 Langfuse 的 **Tracing** 中，无需重启，也无需编辑环境变量文件。
 
-## 凭据
+配置通过 DSH 的配置编辑器写入当前 profile，保存后即时生效。
 
-仓库中不含任何密钥。按以下优先级提供 Langfuse 项目的 public/secret key：
+### 无头 / CI 环境
 
-1. 该行的 `publicKey` / `secretKey` 配置；
-2. `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` 环境变量（以及 `LANGFUSE_BASE_URL`）；
-3. 本地 env 文件，默认 `~/.dsh/langfuse.env`（可用 `envFile` 改路径）。
+无头部署可以跳过设置页，直接使用标准 Langfuse 环境变量：
 
 ```sh
-LANGFUSE_BASE_URL=http://localhost:3000
-LANGFUSE_PUBLIC_KEY=pk-lf-...
-LANGFUSE_SECRET_KEY=sk-lf-...
+export LANGFUSE_BASE_URL=https://cloud.langfuse.com   # 或 LANGFUSE_HOST
+export LANGFUSE_PUBLIC_KEY=pk-lf-...
+export LANGFUSE_SECRET_KEY=sk-lf-...
 ```
 
-建议 `chmod 600 ~/.dsh/langfuse.env`。缺少密钥时插件只打印一条 warning，不发送任何数据，不影响 DSH 其他功能。
-
-## 配置
-
-| 字段 | 默认值 | 说明 |
-|---|---|---|
-| `enabled` | `true` | `false` 时不建立传输、不发送 |
-| `baseUrl` | `LANGFUSE_BASE_URL` 或 `http://localhost:3000` | Langfuse 地址（不含 `/api/public`） |
-| `otlpUrl` | 自动推导 | 完整的 OTLP traces 地址覆盖 |
-| `publicKey` / `secretKey` | 环境变量 / env 文件 | HTTP Basic 认证用的项目密钥 |
-| `envFile` | `~/.dsh/langfuse.env` | 本地 `KEY=VALUE` 凭据文件 |
-| `userId` | OS 用户名 | 每个 span 的 `langfuse.user.id` |
-| `tags` | `[dsh]` | trace 标签；子代理会话自动加 `subagent` |
-| `environment` | `development` | `langfuse.environment`，需匹配 `^(?!langfuse)[a-z0-9-_]+$`（≤40 字符） |
-| `release` / `version` | 当前 DSH 版本 | `langfuse.release` / `langfuse.version` |
-| `maxFieldChars` | `20000` | 单字段截断上限 |
-| `maxInputChars` | `120000` | 单次 generation 对话 input 上限 |
-| `timeoutMs` | `10000` | 单次请求超时 |
-| `debug` | `false` | 打印每次导出的批次 |
-
-每个回合在内存中缓冲，回合结束时发送；网络错误和 5xx 最多重试两次。
+设置页填写的值优先于环境变量。
 
 ## 验证
 
@@ -100,13 +82,15 @@ node test/run.mjs            # 离线映射断言
 node test/run.mjs --live     # 额外向 Langfuse 发送一条合成 trace
 ```
 
+`--live` 从 `LANGFUSE_*` 环境变量读取凭据，缺失时自动跳过。
+
 ## 已知限制
 
 - 回合未结束（例如中途退出应用）时，只在 session 销毁或插件卸载时补发。
 - 只采集实时回合：插件挂载前的历史不会回填，reload 前已开始的回合不会记录。
 - 超长会话的 generation input 会丢弃最旧消息。
 - 子代理会话单独成 trace，父会话与委托深度写入 trace metadata。
-- 内容会发送到配置的 Langfuse 服务；可用 `enabled: false` 关闭，或用 `maxFieldChars` 限制文本长度。
+- 内容会发送到配置的 Langfuse 服务；关闭“启用轨迹上报”即可停止。
 
 ## 许可证
 

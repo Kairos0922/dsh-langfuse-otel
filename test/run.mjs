@@ -5,7 +5,7 @@
  *   ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/run.mjs [--live]
  */
 
-import { createCapture, resolveConfig, __internals } from '../index.js'
+import { createCapture, __internals } from '../core.js'
 
 const live = process.argv.includes('--live')
 const base = Date.now() - 60_000
@@ -64,19 +64,24 @@ const events = [
   { type: 'turn/end', seq: 14, time: base + 4_700, data: { turn: 1, reason: { kind: 'completed' } } },
 ]
 
-const cfg = resolveConfig({
+const runtime = {
+  enabled: true,
   userId: 'tester',
-  tags: ['dsh', 'test'],
   environment: 'test',
   release: 'test-release',
   version: 'test-version',
-})
-cfg.enabled = true
-cfg.problems = []
+  serviceVersion: 'test-version',
+  connection: () => ({
+    ok: true,
+    baseUrl: 'http://langfuse.test',
+    endpoint: 'http://langfuse.test/api/public/otel/v1/traces',
+    authorization: 'Basic dGVzdDp0ZXN0',
+  }),
+}
 
 const batches = []
 const capture = createCapture(
-  cfg,
+  runtime,
   spans => batches.push(spans),
   { warn: message => console.warn('[warn]', message), info: () => {} },
 )
@@ -171,33 +176,41 @@ check('failed tool keeps reason', tools[1].status.message === 'file unchanged')
 check('tool is a sibling of its generation', tools[0].parentSpanId === root.spanId && tools[0].parentSpanId !== generation1.spanId)
 check('tool records its step', value(tools[0], 'langfuse.observation.metadata.step') === '1')
 
-const cfgFromFile = resolveConfig({ envFile: '/nonexistent/lf.env', publicKey: 'pk', secretKey: 'sk' })
-check('env file option resolved', cfgFromFile.envFile === '/nonexistent/lf.env')
-check('explicit keys win', cfgFromFile.publicKey === 'pk' && cfgFromFile.secretKey === 'sk')
+const configured = __internals.resolveConnection({
+  enabled: { get: () => true },
+  baseUrl: { get: () => 'http://localhost:3000' },
+  publicKey: { get: () => 'pk-lf-test' },
+  secretKey: { get: () => 'sk-lf-test' },
+})
+check('volatile config resolves a connection', configured.ok === true && configured.endpoint === 'http://localhost:3000/api/public/otel/v1/traces')
+const missing = __internals.resolveConnection({ enabled: { get: () => true } })
+check('missing keys are reported', missing.ok === false && missing.reason === 'missing-keys')
+const disabled = __internals.resolveConnection({ enabled: { get: () => false } })
+check('disabled export is reported', disabled.ok === false && disabled.reason === 'disabled')
 
 if (live) {
-  const liveCfg = resolveConfig({
-    publicKey: 'pk-lf-811f08c9-f308-4340-9426-326ac47795d7',
-    secretKey: 'sk-lf-cc64044b-66f0-4488-985a-ba309a5c25b3',
-    environment: 'test',
-    pricingMode: 'offPeak',
-  })
+  const baseRuntime = __internals.createRuntime({})
+  if (!baseRuntime.connection().ok) {
+    console.log('live check skipped: set LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (and optionally LANGFUSE_BASE_URL)')
+    process.exit(failures > 0 ? 1 : 0)
+  }
+  const liveRuntime = { ...baseRuntime, environment: 'test', serviceVersion: 'test-version' }
+  const connection = liveRuntime.connection()
   const exporter = __internals.createExporter(
-    { ...liveCfg, debug: true },
+    liveRuntime,
     { info: message => console.log('[info]', message), warn: message => console.warn('[warn]', message) },
   )
   exporter.enqueue(spans)
   await exporter.drain()
   console.log('live trace id:', root.traceId)
-  const auth = Buffer.from(`${liveCfg.publicKey}:${liveCfg.secretKey}`).toString('base64')
   for (let attempt = 0; attempt < 8; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 1_500))
-    const url = new URL(`${liveCfg.baseUrl}/api/public/v2/observations`)
+    const url = new URL(`${connection.baseUrl}/api/public/v2/observations`)
     url.searchParams.set('fields', 'core,basic,usage,io,model,metadata,metrics')
     url.searchParams.set('fromStartTime', new Date(base - 3_600_000).toISOString())
     url.searchParams.set('toStartTime', new Date(base + 3_600_000).toISOString())
     url.searchParams.set('traceId', root.traceId)
-    const response = await fetch(url, { headers: { authorization: `Basic ${auth}` } })
+    const response = await fetch(url, { headers: { authorization: connection.authorization } })
     const payload = await response.json()
     const rows = payload.data ?? []
     if (rows.length > 0) {
@@ -214,7 +227,6 @@ if (live) {
         sessionId: row.sessionId,
         userId: row.userId,
         environment: row.environment,
-        release: row.release,
       })), null, 1))
       check('live usage ingested', generation?.usageDetails?.total === 2_042, JSON.stringify(generation?.usageDetails))
       check('live ttft ingested', typeof generation?.timeToFirstToken === 'number')

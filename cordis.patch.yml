@@ -1,19 +1,9 @@
-# Host rows inserted by the dsh-langfuse bundle.
+# Host rows inserted by the dsh-langfuse-otel bundle.
 #
-# Credentials are intentionally NOT stored here. Provide them through, in order
-# of precedence:
-#   1. this row's `publicKey` / `secretKey` config fields,
-#   2. the LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY environment variables,
-#   3. a local env file (default ~/.dsh/langfuse.env, override with `envFile`):
-#        LANGFUSE_BASE_URL=http://localhost:3000
-#        LANGFUSE_PUBLIC_KEY=pk-lf-...
-#        LANGFUSE_SECRET_KEY=sk-lf-...
+# No credentials live here. Configure the connection on the bundle's page in
+# Plugins, or provide the standard LANGFUSE_* environment variables for
+# headless deployments. The settings page writes a user override in this
+# profile; this bundle layer keeps the row itself.
 - insert:
     - id: langfuse-trace
-      name: '@kairos0922/dsh-langfuse'
-      config:
-        baseUrl: http://localhost:3000
-        tags:
-          - dsh
-        environment: development
-        debug: false
+      name: dsh-langfuse-otel

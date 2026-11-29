@@ -1,7 +1,7 @@
 {
-  "name": "@kairos0922/dsh-langfuse",
-  "version": "0.1.0",
-  "description": "Langfuse-compliant OpenTelemetry traces for DeepSeek Harness: one trace per turn, plus sessions, users, latency, and token usage.",
+  "name": "dsh-langfuse-otel",
+  "version": "0.2.0",
+  "description": "Langfuse-compliant OpenTelemetry traces for DeepSeek Harness: one trace per turn, with sessions, users, latency, and token usage. Configure it in the plugin settings page.",
   "type": "module",
   "license": "MIT",
   "author": {
@@ -10,11 +10,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Kairos0922/dsh-langfuse.git"
+    "url": "git+https://github.com/Kairos0922/dsh-langfuse-otel.git"
   },
-  "homepage": "https://github.com/Kairos0922/dsh-langfuse#readme",
+  "homepage": "https://github.com/Kairos0922/dsh-langfuse-otel#readme",
   "bugs": {
-    "url": "https://github.com/Kairos0922/dsh-langfuse/issues"
+    "url": "https://github.com/Kairos0922/dsh-langfuse-otel/issues"
   },
   "keywords": [
     "deepseek",
@@ -29,6 +29,7 @@
   ],
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -36,6 +37,8 @@
   },
   "files": [
     "index.js",
+    "core.js",
+    "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -57,6 +60,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
     }
   }
 }
