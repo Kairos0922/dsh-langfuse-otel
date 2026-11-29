@@ -1,0 +1,61 @@
+{
+  "name": "@kairos0922/dsh-langfuse",
+  "version": "0.1.0",
+  "description": "Langfuse-compliant OpenTelemetry traces for DeepSeek Harness: one trace per turn, plus sessions, users, latency, and token usage.",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "Kairos",
+    "url": "https://github.com/Kairos0922"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kairos0922/dsh-langfuse.git"
+  },
+  "homepage": "https://github.com/Kairos0922/dsh-langfuse#readme",
+  "bugs": {
+    "url": "https://github.com/Kairos0922/dsh-langfuse/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "langfuse",
+    "opentelemetry",
+    "observability",
+    "llm-tracing",
+    "cordis"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node test/run.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

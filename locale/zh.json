@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Langfuse 轨迹导出",
+    "description": "把每个 Agent 回合导出到 Langfuse：一个回合一条 trace，每次模型调用一个 generation（含模型参数、token 用量与首 token 耗时），每次工具调用一个 tool span。在插件配置或本地 env 文件中填写 Langfuse 地址与 API 密钥；只有启用时才会发送内容。"
+  }
+}

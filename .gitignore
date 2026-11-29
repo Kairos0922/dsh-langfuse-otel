@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+*.tgz
+*.log
+.env
+.langfuse.env
+coverage/
+.vscode/
+.idea/
