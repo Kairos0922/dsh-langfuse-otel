@@ -23,12 +23,31 @@ trace 级属性（session、user、trace name、tags、release、environment、v
 ## Trace 结构
 
 ```
-agent-turn            (agent)      一个回合
+invoke-agent          (agent)      一个回合
 ├── generate-response (generation) 一次模型调用：模型、参数、token 用量、TTFT
 ├── read              (tool)       工具调用，与发起它的 generation 同级
 ├── generate-response (generation)
 └── edit              (tool)
 ```
+
+trace 名固定为 `dsh-turn`；observation 名保持稳定、低基数（`invoke-agent`、`generate-response`、工具名），回合/步骤编号放在 metadata 中。
+
+## 标准与映射
+
+上报同时遵循三层规范，各取其所长：
+
+1. **Langfuse OTLP 规范**（原生字段，Langfuse 摄入时优先）：`langfuse.trace.name`、`langfuse.trace.tags`、`langfuse.trace.metadata.*`、`langfuse.session.id`、`langfuse.user.id`、`langfuse.observation.type`、`langfuse.observation.input`、`langfuse.observation.output`、`langfuse.observation.usage_details`、`langfuse.observation.completion_start_time`、`langfuse.observation.level`、`langfuse.environment`、`langfuse.release`、`langfuse.version`。
+2. **OpenTelemetry GenAI 语义约定**（可移植语义）：`gen_ai.operation.name`（`invoke_agent`/`chat`/`execute_tool`）、`gen_ai.agent.name`、`gen_ai.provider.name`、`gen_ai.request.model`、`gen_ai.response.model`、`gen_ai.request.temperature`、`gen_ai.request.max_tokens`、`gen_ai.request.reasoning_effort`、`gen_ai.request.stop_sequences`、`gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens`、`gen_ai.usage.cache_read.input_tokens`、`gen_ai.usage.cache_write.input_tokens`、`gen_ai.conversation.id`，以及 `gen_ai.tool.name`、`gen_ai.tool.type`、`gen_ai.tool.call.id`、`gen_ai.tool.call.arguments`、`gen_ai.tool.call.result`。
+3. **OpenAI Chat Completions 消息格式**（`langfuse.observation.input/output` 的 JSON 内容）：`{ role, content }`、assistant 的 `tool_calls`（`arguments` 为 JSON 字符串）、tool 的 `tool_call_id`。这是 Langfuse 文档推荐的对话渲染格式。
+
+刻意选择：
+
+- **名称稳定**：遵循 Langfuse 命名建议，动态值不进入名称。trace 固定 `dsh-turn`，根节点 `invoke-agent`，每次模型调用 `generate-response`，工具节点用工具名；用户提示放在根 input 中。
+- **对话只存一份权威副本**：消息放在 `langfuse.observation.input/output`，不重复发送 opt-in 的 `gen_ai.input.messages/output.messages`，避免长会话 payload 翻倍；其余 GenAI 语义使用标准属性。
+- **根 input 是用户请求**：只有真人 user 消息进入根 input，注入的上下文汇总到 `langfuse.trace.metadata.input_sources`；根 output 是最终可见回答。
+- **reasoning 使用 provider 标准**：assistant 消息带 `reasoning_content`（DeepSeek 兼容扩展，OpenAI chat schema 没有 reasoning 字段），同时在 metadata 记录 `reasoning_tokens`。
+- **usage 只有一份互斥口径**：`langfuse.observation.usage_details` 为权威且各桶互斥；同时发送语义约定 usage 属性用于可移植性，Langfuse 在存在原生字段时会忽略它们。
+- **状态遵循 OTel**：失败 span 设置 `status.code = ERROR` 与 `error.type`；generation 的 span kind 为 `CLIENT`，根节点和工具节点为 `INTERNAL`。
 
 ## Token 用量，不计算价格
 
@@ -39,7 +58,7 @@ agent-turn            (agent)      一个回合
 ## 模型输入输出
 
 - generation 的 input 是截至该次调用的完整对话（OpenAI 消息格式）：`system`/`user`/`developer`、带 `tool_calls` 的 assistant、带 `tool_call_id` 的 tool 消息。
-- generation 的 output 是 assistant 消息：可见文本在 `content`，思考内容在 `reasoning`，工具调用在 `tool_calls`。
+- generation 的 output 是 assistant 消息：可见文本在 `content`，思考内容在 `reasoning_content`，工具调用在 `tool_calls`。
 - 超长对话按 120k 字符截断（优先丢弃最旧消息、保留 system），并标记 `input_truncated: true`。
 
 ## 环境要求

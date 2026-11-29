@@ -125,15 +125,17 @@ check('five spans', spans.length === 5, String(spans.length))
 check('trace id is 32 hex', /^[0-9a-f]{32}$/.test(root.traceId), root.traceId)
 check('root span has no parent', root.parentSpanId === undefined)
 check('root is agent observation', value(root, 'langfuse.observation.type') === 'agent')
+check('root is an invoke_agent span', value(root, 'gen_ai.operation.name') === 'invoke_agent' && value(root, 'gen_ai.agent.name') === 'deepseek-harness')
 check('root carries the user prompt', JSON.parse(value(root, 'langfuse.observation.input'))[0].content === 'Fix the flaky login test')
+check('root input uses standard messages', attr(root, 'langfuse.observation.input') !== undefined && JSON.parse(value(root, 'langfuse.observation.input')).every(message => Object.keys(message).sort().join() === 'content,role'))
 check('root carries the final answer', value(root, 'langfuse.observation.output') === 'The test was missing an await.')
 check('root has metadata', value(root, 'langfuse.trace.metadata.cwd') === '/tmp/work')
 check('root has stop reason', value(root, 'langfuse.trace.metadata.stop_reason') === 'completed')
 
 for (const span of spans) {
-  check(`session propagated on ${span.name}`, value(span, 'langfuse.session.id') === sessionId)
-  check(`user propagated on ${span.name}`, value(span, 'langfuse.user.id') === 'tester')
-  check(`trace name propagated on ${span.name}`, value(span, 'langfuse.trace.name') === 'Fix the flaky login test')
+  check(`session propagated on ${span.name}`, value(span, 'langfuse.session.id') === sessionId && value(span, 'gen_ai.conversation.id') === sessionId)
+  check(`user propagated on ${span.name}`, value(span, 'langfuse.user.id') === 'tester' && value(span, 'user.id') === 'tester')
+  check(`trace name propagated on ${span.name}`, value(span, 'langfuse.trace.name') === 'dsh-turn')
   check(`tags propagated on ${span.name}`, attr(span, 'langfuse.trace.tags') !== undefined)
   check(`release propagated on ${span.name}`, value(span, 'langfuse.release') === 'test-release')
   check(`environment propagated on ${span.name}`, value(span, 'langfuse.environment') === 'test')
@@ -142,6 +144,7 @@ for (const span of spans) {
 }
 
 check('generation typed', value(generation1, 'langfuse.observation.type') === 'generation')
+check('generation uses chat semantics', value(generation1, 'gen_ai.operation.name') === 'chat' && value(generation1, 'gen_ai.provider.name') === 'deepseek')
 check('model recorded', value(generation1, 'langfuse.observation.model.name') === 'deepseek-chat')
 check('provider recorded', value(generation1, 'gen_ai.system') === 'deepseek')
 check('parameters recorded', JSON.parse(value(generation1, 'langfuse.observation.model.parameters')).temperature === 0.2)
@@ -151,6 +154,7 @@ check('step 2 inherits the header model', value(generation2, 'langfuse.observati
 const usage1 = JSON.parse(value(generation1, 'langfuse.observation.usage_details'))
 check('usage buckets are exclusive', usage1.input === 1_200 && usage1.output === 42 && usage1.cache_read_input_tokens === 800)
 check('usage total is the sum of buckets', usage1.total === 2_042, JSON.stringify(usage1))
+check('semconv usage is total input', Number(value(generation1, 'gen_ai.usage.input_tokens')) === 2_000 && Number(value(generation1, 'gen_ai.usage.output_tokens')) === 42)
 check('no reasoning bucket duplicates output', usage1.reasoning_tokens === undefined)
 check('reasoning kept in metadata', value(generation1, 'langfuse.observation.metadata.reasoning_tokens') === '7')
 
@@ -165,7 +169,7 @@ check('tool results use tool_call_id', input2.some(m => m.role === 'tool' && m.t
 
 const output1 = JSON.parse(value(generation1, 'langfuse.observation.output'))
 check('generation output has assistant content', output1.role === 'assistant' && output1.content === 'Let me look at the test file.')
-check('generation output has reasoning', output1.reasoning === 'Need to inspect the test.')
+check('generation output uses reasoning_content', output1.reasoning_content === 'Need to inspect the test.' && output1.reasoning === undefined)
 check('generation output has tool_calls', output1.tool_calls?.[0]?.function?.name === 'read')
 
 check('two tool spans', tools.length === 2, String(tools.length))
@@ -174,6 +178,7 @@ check('tool result recorded', value(tools[0], 'langfuse.observation.output') ===
 check('failed tool is an error', tools[1].status.code === 2 && value(tools[1], 'langfuse.observation.level') === 'ERROR')
 check('failed tool keeps reason', tools[1].status.message === 'file unchanged')
 check('tool is a sibling of its generation', tools[0].parentSpanId === root.spanId && tools[0].parentSpanId !== generation1.spanId)
+check('tool uses execute_tool semantics', value(tools[0], 'gen_ai.operation.name') === 'execute_tool' && value(tools[0], 'gen_ai.tool.name') === 'read' && value(tools[0], 'gen_ai.tool.call.id') === 'call-1')
 check('tool records its step', value(tools[0], 'langfuse.observation.metadata.step') === '1')
 
 const configured = __internals.resolveConnection({

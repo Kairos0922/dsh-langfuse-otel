@@ -38,7 +38,6 @@ const MAX_INPUT_CHARS = 120_000
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_QUEUE_BATCHES = 200
 const MAX_HISTORY_MESSAGES = 400
-const MAX_TRACE_NAME_CHARS = 120
 const MAX_TOOL_ARGUMENT_CHARS = 4_000
 
 const RETRY_DELAYS_MS = [400, 1_200]
@@ -50,12 +49,6 @@ const STATUS_ERROR = 2
 /** ------------------------------------------------------------------ *
  * Small helpers
  * ------------------------------------------------------------------ */
-
-/** Collapse whitespace and bound a label. */
-function clipLabel(text, limit = MAX_TRACE_NAME_CHARS) {
-  const collapsed = String(text).replace(/\s+/g, ' ').trim()
-  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit - 1)}…`
-}
 
 /** Bound a captured payload, appending a truncation notice. */
 function clipText(text, limit) {
@@ -119,6 +112,13 @@ function intAttr(key, value) {
   const number = Number(value)
   if (!Number.isFinite(number)) return undefined
   return { key, value: { intValue: String(Math.trunc(number)) } }
+}
+
+function doubleAttr(key, value) {
+  if (value === undefined || value === null) return undefined
+  const number = Number(value)
+  if (!Number.isFinite(number)) return undefined
+  return { key, value: { doubleValue: number } }
 }
 
 function jsonAttr(key, value) {
@@ -326,7 +326,9 @@ function stepOf(turn, index, startTime) {
 function commonAttrs(ctx) {
   return attributes([
     stringAttr('langfuse.session.id', ctx.sessionId),
+    stringAttr('gen_ai.conversation.id', ctx.sessionId),
     stringAttr('langfuse.user.id', ctx.userId),
+    stringAttr('user.id', ctx.userId),
     stringAttr('langfuse.trace.name', ctx.traceName),
     stringArrayAttr('langfuse.trace.tags', ctx.tags),
     stringAttr('langfuse.release', ctx.release),
@@ -365,18 +367,19 @@ function buildTurnSpans(turn, meta) {
   }
 
   const rootEnd = turn.endTime ?? turn.lastEventTime
-  const rootInput = turn.userMessages.length > 0
-    ? turn.userMessages.map(item => ({
-      role: 'user',
-      content: item.text,
-      ...(item.sourceKind === undefined || item.sourceKind === 'user' ? {} : { source: item.sourceKind }),
-    }))
+  const humanMessages = turn.userMessages.filter(item => item.sourceKind === undefined || item.sourceKind === 'user')
+  const rootMessages = humanMessages.length > 0 ? humanMessages : turn.userMessages
+  const rootInput = rootMessages.length > 0
+    ? rootMessages.map(item => ({ role: 'user', content: item.text }))
     : undefined
+  const inputSources = [...new Set(turn.userMessages
+    .map(item => item.sourceKind)
+    .filter(kind => kind !== undefined && kind !== 'user'))]
 
   spans.push({
     traceId: turn.traceId,
     spanId: turn.rootSpanId,
-    name: 'agent-turn',
+    name: 'invoke-agent',
     kind: 1,
     startTimeUnixNano: toNanos(turn.startTime),
     endTimeUnixNano: toNanos(Math.max(rootEnd, turn.startTime)),
@@ -384,6 +387,8 @@ function buildTurnSpans(turn, meta) {
     attributes: attributes([
       ...common,
       stringAttr('langfuse.observation.type', 'agent'),
+      stringAttr('gen_ai.operation.name', 'invoke_agent'),
+      stringAttr('gen_ai.agent.name', 'deepseek-harness'),
       jsonAttr('langfuse.observation.input', rootInput),
       ...(rootOutput === undefined
         ? []
@@ -398,6 +403,9 @@ function buildTurnSpans(turn, meta) {
       stringAttr('langfuse.trace.metadata.steps', stepList.length),
       stringAttr('langfuse.trace.metadata.stop_reason', reason?.kind),
       stringAttr('langfuse.trace.metadata.source', 'dsh'),
+      ...(inputSources.length === 0
+        ? []
+        : [jsonAttr('langfuse.trace.metadata.input_sources', inputSources)]),
       ...(meta.dshVersion === undefined ? [] : [stringAttr('langfuse.trace.metadata.dsh_version', meta.dshVersion)]),
     ]),
   })
@@ -413,23 +421,36 @@ function buildTurnSpans(turn, meta) {
     const statusMessage = generation?.statusMessage
     const level = statusMessage !== undefined ? 'ERROR' : interrupted ? 'WARNING' : undefined
     const usage = generation?.usageDetails
+    const rawUsage = generation?.rawUsage
+    const inputTokens = (rawUsage?.inputTokens ?? 0) + (rawUsage?.cacheReadTokens ?? 0) + (rawUsage?.cacheWriteTokens ?? 0)
+    const headerConfig = header?.config
 
     spans.push({
       traceId: turn.traceId,
       spanId: step.generationSpanId,
       parentSpanId: turn.rootSpanId,
       name: 'generate-response',
-      kind: 1,
+      kind: 2,
       startTimeUnixNano: toNanos(start),
       endTimeUnixNano: toNanos(Math.max(end, start)),
       status: statusMessage !== undefined ? { code: STATUS_ERROR, message: statusMessage } : { code: STATUS_OK },
       attributes: attributes([
         ...common,
         stringAttr('langfuse.observation.type', 'generation'),
-        stringAttr('langfuse.observation.model.name', model),
+        stringAttr('gen_ai.operation.name', 'chat'),
+        stringAttr('gen_ai.provider.name', provider),
         stringAttr('gen_ai.system', provider),
+        stringAttr('langfuse.observation.model.name', model),
         stringAttr('gen_ai.request.model', model),
         ...(model === undefined ? [] : [{ key: 'gen_ai.response.model', value: { stringValue: String(model) } }]),
+        doubleAttr('gen_ai.request.temperature', headerConfig?.temperature),
+        intAttr('gen_ai.request.max_tokens', headerConfig?.maxTokens),
+        stringAttr('gen_ai.request.reasoning_effort', headerConfig?.reasoningEffort),
+        stringArrayAttr('gen_ai.request.stop_sequences', headerConfig?.stop),
+        intAttr('gen_ai.usage.input_tokens', inputTokens > 0 ? inputTokens : undefined),
+        intAttr('gen_ai.usage.output_tokens', rawUsage?.outputTokens),
+        intAttr('gen_ai.usage.cache_read.input_tokens', rawUsage?.cacheReadTokens),
+        intAttr('gen_ai.usage.cache_write.input_tokens', rawUsage?.cacheWriteTokens),
         jsonAttr('langfuse.observation.model.parameters', modelParameters(header?.config)),
         jsonAttr('langfuse.observation.usage_details', usage),
         jsonAttr('langfuse.observation.input', generation?.input),
@@ -469,6 +490,14 @@ function buildTurnSpans(turn, meta) {
         attributes: attributes([
           ...common,
           stringAttr('langfuse.observation.type', 'tool'),
+          stringAttr('gen_ai.operation.name', 'execute_tool'),
+          stringAttr('gen_ai.agent.name', 'deepseek-harness'),
+          stringAttr('gen_ai.tool.name', tool.name),
+          stringAttr('gen_ai.tool.type', 'function'),
+          stringAttr('gen_ai.tool.call.id', tool.callId),
+          stringAttr('gen_ai.tool.call.arguments', tool.rawArguments),
+          stringAttr('gen_ai.tool.call.result', tool.output),
+          stringAttr('error.type', tool.errorMessage === undefined ? undefined : (tool.errorCode ?? 'tool_error')),
           jsonAttr('langfuse.observation.input', tool.input),
           ...(tool.output === undefined
             ? []
@@ -778,8 +807,7 @@ export function createCapture(runtime, sink, logger) {
     turn.flushed = true
     turn.reason = reason
     turn.endTime = Math.max(turn.lastEventTime, turn.startTime)
-    const human = turn.userMessages.find(item => item.sourceKind === 'user')
-    const traceName = human === undefined ? `DSH turn ${turn.turn}` : clipLabel(human.text)
+    const traceName = 'dsh-turn'
     const stepList = [...turn.steps.values()]
     if (stepList.length === 0 && turn.userMessages.length === 0) return
     const tags = ['dsh']
@@ -895,7 +923,7 @@ export function createCapture(runtime, sink, logger) {
             output: {
               role: 'assistant',
               content: text,
-              ...(reasoning === '' ? {} : { reasoning }),
+              ...(reasoning === '' ? {} : { reasoning_content: reasoning }),
               ...(calls.length === 0
                 ? {}
                 : {
@@ -908,6 +936,7 @@ export function createCapture(runtime, sink, logger) {
             },
             text,
             usageDetails: usageDetails(usage),
+            rawUsage: usage,
             providerTotalTokens: usage?.totalTokens,
             completionStartTime: firstChunk === undefined ? undefined : toIso(firstChunk),
             interrupted: data.interrupted === true,
@@ -936,6 +965,7 @@ export function createCapture(runtime, sink, logger) {
             callId: String(data.callId),
             name: String(data.name ?? 'tool'),
             input: boundedValue(input, MAX_FIELD_CHARS),
+            rawArguments: clipText(data.arguments, MAX_FIELD_CHARS),
             startTime: event.time,
             endTime: undefined,
             output: undefined,

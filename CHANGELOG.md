@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0 — 2026-11-30
+
+Standardize every reported field against Langfuse's OTLP contract, the
+OpenTelemetry GenAI semantic conventions, and the OpenAI Chat Completions
+message schema.
+
+- Names are stable and low-cardinality: trace `dsh-turn`, root `invoke-agent`,
+  generation `generate-response`, tool observation = tool name. The user prompt
+  moves to the root input instead of the trace name.
+- Root input carries only human user messages as `{role, content}`; injected
+  context is summarized in `langfuse.trace.metadata.input_sources`.
+- Generation output uses the OpenAI assistant message plus the DeepSeek
+  `reasoning_content` field instead of a custom `reasoning` key.
+- Add OTel GenAI attributes: `gen_ai.operation.name`, `gen_ai.agent.name`,
+  `gen_ai.provider.name`, request parameters, total/cache token counts,
+  `gen_ai.conversation.id`, and the `gen_ai.tool.*` family, plus `user.id`.
+- Generation spans use the OTel `CLIENT` kind; failed tool spans set
+  `error.type`.
+
+
 ## 0.2.1 — 2026-11-30
 
 - Add a headless/SDK path: `dsh plugin --profile headless add dsh-langfuse-otel`
