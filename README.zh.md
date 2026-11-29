@@ -59,17 +59,38 @@ agent-turn            (agent)      一个回合
 
 配置通过 DSH 的配置编辑器写入当前 profile，保存后即时生效。
 
-### 无头 / CI 环境
+### 无头 / SDK / CI（没有界面）
 
-无头部署可以跳过设置页，直接使用标准 Langfuse 环境变量：
+没有设置界面时同样可用。先用 `dsh` CLI 安装并选中插件，再通过环境变量提供连接信息：
 
 ```sh
-export LANGFUSE_BASE_URL=https://cloud.langfuse.com   # 或 LANGFUSE_HOST
+dsh plugin --profile headless add dsh-langfuse-otel
+
+export LANGFUSE_BASE_URL=http://localhost:3000   # 或 LANGFUSE_HOST；Langfuse Cloud 可不填
 export LANGFUSE_PUBLIC_KEY=pk-lf-...
 export LANGFUSE_SECRET_KEY=sk-lf-...
+export LANGFUSE_TRACING_ENVIRONMENT=development  # 可选，默认 development
+
+dsh --profile headless "run the tests"
 ```
 
-设置页填写的值优先于环境变量。
+变量由运行中的进程读取，Docker、CI、systemd、SDK 宿主都按同一方式工作：
+
+```sh
+docker run --rm \
+  -e LANGFUSE_BASE_URL=http://langfuse:3000 \
+  -e LANGFUSE_PUBLIC_KEY=pk-lf-... \
+  -e LANGFUSE_SECRET_KEY=sk-lf-... \
+  your-dsh-image --profile headless "run the tests"
+```
+
+如果不想用环境变量，可以把 [`examples/headless.patch.yml`](examples/headless.patch.yml) 里的覆盖项合并到 `$DSH_HOME/profiles/headless/cordis.patch.yml`，或在单次运行时用 `--patch` 传入：
+
+```sh
+dsh --profile headless --patch ./examples/headless.patch.yml "run the tests"
+```
+
+优先级：profile 配置（设置页或 patch） > `LANGFUSE_*` 环境变量 > 默认值。插件不会自行读取 `.env` 文件；请通过 shell 导出变量，或把值写进 profile patch。
 
 ## 验证
 

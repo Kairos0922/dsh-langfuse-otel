@@ -1,0 +1,20 @@
+# Connection settings for a headless or SDK profile.
+#
+# 1. Install and select the bundle once with the dsh CLI:
+#      dsh plugin --profile headless add dsh-langfuse-otel
+# 2. Merge this override into $DSH_HOME/profiles/headless/cordis.patch.yml,
+#    or apply it for a single run:
+#      dsh --profile headless --patch ./examples/headless.patch.yml "run the tests"
+#
+# For CI and Docker prefer environment variables so secrets never enter a file:
+#      LANGFUSE_BASE_URL=https://cloud.langfuse.com
+#      LANGFUSE_PUBLIC_KEY=pk-lf-...
+#      LANGFUSE_SECRET_KEY=sk-lf-...
+- id: langfuse-trace
+  name: dsh-langfuse-otel
+  config:
+    enabled: true
+    baseUrl: http://localhost:3000
+    publicKey: pk-lf-...
+    secretKey: sk-lf-...
+    environment: development

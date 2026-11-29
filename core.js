@@ -556,7 +556,7 @@ function readDshVersion() {
 }
 
 /** Build the live reporting settings read by capture and transport. */
-export function createRuntime(config) {
+export function createRuntime(config, hasSettings = false) {
   let userId
   try {
     userId = userInfo().username
@@ -572,7 +572,7 @@ export function createRuntime(config) {
       return userId
     },
     get environment() {
-      return setting(config, 'environment', []) ?? DEFAULT_ENVIRONMENT
+      return setting(config, 'environment', ['LANGFUSE_TRACING_ENVIRONMENT']) ?? DEFAULT_ENVIRONMENT
     },
     get release() {
       return serviceVersion
@@ -582,6 +582,9 @@ export function createRuntime(config) {
     },
     get serviceVersion() {
       return serviceVersion
+    },
+    get hasSettings() {
+      return hasSettings
     },
     read: key => field(config, key),
     connection: () => resolveConnection(config),
@@ -601,10 +604,12 @@ export function createExporter(runtime, logger) {
   function reportSkip(connection) {
     if (connection.reason === lastSkipReason) return
     lastSkipReason = connection.reason
-    const hint = 'configure Langfuse in Plugins → Langfuse traces, or set LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY'
+    const hint = runtime.hasSettings
+      ? 'set the connection in Plugins → Langfuse traces, or export LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY'
+      : 'export LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (and LANGFUSE_BASE_URL or LANGFUSE_HOST for a self-hosted Langfuse) in this process\'s environment'
     if (connection.reason === 'disabled') logger.info('langfuse: trace export is disabled')
     else if (connection.reason === 'missing-keys') logger.warn(`langfuse: trace export is waiting for API keys; ${hint}`)
-    else logger.warn('langfuse: trace export is waiting for a valid Langfuse base URL')
+    else logger.warn('langfuse: trace export is waiting for a valid Langfuse base URL (LANGFUSE_BASE_URL or LANGFUSE_HOST, or the settings page)')
   }
 
   async function sendOnce(connection, body) {

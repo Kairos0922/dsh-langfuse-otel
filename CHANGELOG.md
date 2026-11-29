@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 — 2026-11-30
+
+- Add a headless/SDK path: `dsh plugin --profile headless add dsh-langfuse-otel`
+  selects the bundle, and the connection comes from `LANGFUSE_PUBLIC_KEY`,
+  `LANGFUSE_SECRET_KEY`, and `LANGFUSE_BASE_URL` / `LANGFUSE_HOST` in the launch
+  environment, or from a profile patch overlay
+  (`examples/headless.patch.yml`).
+- Honor `LANGFUSE_TRACING_ENVIRONMENT` and print environment-specific startup
+  hints, so a process without a settings UI is told to export variables instead
+  of opening a page that does not exist.
+
+
 ## 0.2.0 — 2026-11-30
 
 - Configure Langfuse from the bundle's page in **Plugins**: base URL, public

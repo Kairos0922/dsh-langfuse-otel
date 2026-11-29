@@ -79,7 +79,8 @@ export const Config = schemastery === undefined ? undefined : schemastery.object
 export function apply(ctx, config) {
   const logger = ctx.logger
   if (Config === undefined) logger.warn('langfuse: schemastery was not found; the settings page is unavailable and only LANGFUSE_* environment variables apply')
-  const runtime = createRuntime(config)
+  const hasSettings = ctx.get('settings') !== undefined
+  const runtime = createRuntime(config, hasSettings)
   const exporter = createExporter(runtime, logger)
   const capture = createCapture(runtime, spans => exporter.enqueue(spans), logger)
   ctx.on('session/event', (session, event) => capture.onEvent(session, event))
@@ -90,9 +91,16 @@ export function apply(ctx, config) {
     exporter.stop()
   }, 'langfuse-trace.exporter')
   const connection = runtime.connection()
-  if (connection.ok) logger.info(`langfuse: exporting DSH traces to ${connection.baseUrl} (env=${runtime.environment})`)
-  else if (connection.reason === 'missing-keys') {
-    logger.info('langfuse: set Langfuse API keys in Plugins → Langfuse traces (or LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY)')
+  if (connection.ok) {
+    logger.info(`langfuse: exporting DSH traces to ${connection.baseUrl} (env=${runtime.environment})`)
+  } else if (connection.reason === 'missing-keys') {
+    logger.info(hasSettings
+      ? 'langfuse: set the connection in Plugins → Langfuse traces, or export LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY'
+      : 'langfuse: export LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY (optionally LANGFUSE_BASE_URL or LANGFUSE_HOST) before launching this headless process')
+  } else if (connection.reason === 'invalid-url') {
+    logger.warn('langfuse: LANGFUSE_BASE_URL / LANGFUSE_HOST is not a valid http(s) URL; traces will not be sent')
+  } else {
+    logger.info('langfuse: trace export is disabled')
   }
 }
 

@@ -66,17 +66,38 @@ This plugin reports **token counts only**. It does not compute or send USD cost.
 
 The page writes through DSH's configuration editor, so values live in the current profile and apply without reloading the plugin.
 
-### Headless or CI
+### Headless, SDK, and CI (no browser)
 
-A headless deployment can skip the settings page and provide the standard Langfuse variables instead:
+The plugin works without a settings UI. Install and select it once with the `dsh` CLI, then supply the connection through the environment:
 
 ```sh
-export LANGFUSE_BASE_URL=https://cloud.langfuse.com   # or LANGFUSE_HOST
+dsh plugin --profile headless add dsh-langfuse-otel
+
+export LANGFUSE_BASE_URL=http://localhost:3000   # or LANGFUSE_HOST; omit for Langfuse Cloud
 export LANGFUSE_PUBLIC_KEY=pk-lf-...
 export LANGFUSE_SECRET_KEY=sk-lf-...
+export LANGFUSE_TRACING_ENVIRONMENT=development  # optional, defaults to development
+
+dsh --profile headless "run the tests"
 ```
 
-Settings entered on the page take precedence over environment variables.
+The variables are read from the running process, so Docker, CI, systemd, and SDK hosts use the same contract:
+
+```sh
+docker run --rm \
+  -e LANGFUSE_BASE_URL=http://langfuse:3000 \
+  -e LANGFUSE_PUBLIC_KEY=pk-lf-... \
+  -e LANGFUSE_SECRET_KEY=sk-lf-... \
+  your-dsh-image --profile headless "run the tests"
+```
+
+For a persistent configuration instead of environment variables, append the override in [`examples/headless.patch.yml`](examples/headless.patch.yml) to `$DSH_HOME/profiles/headless/cordis.patch.yml`, or apply it to a single run with `--patch`:
+
+```sh
+dsh --profile headless --patch ./examples/headless.patch.yml "run the tests"
+```
+
+Precedence: profile configuration (settings page or patch) > `LANGFUSE_*` environment > defaults. The plugin does not read `.env` files of its own; export the variables or put the values in the profile patch.
 
 ## Verify
 

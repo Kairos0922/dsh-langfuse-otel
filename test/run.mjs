@@ -183,8 +183,13 @@ const configured = __internals.resolveConnection({
   secretKey: { get: () => 'sk-lf-test' },
 })
 check('volatile config resolves a connection', configured.ok === true && configured.endpoint === 'http://localhost:3000/api/public/otel/v1/traces')
+const savedKeys = { publicKey: process.env.LANGFUSE_PUBLIC_KEY, secretKey: process.env.LANGFUSE_SECRET_KEY }
+delete process.env.LANGFUSE_PUBLIC_KEY
+delete process.env.LANGFUSE_SECRET_KEY
 const missing = __internals.resolveConnection({ enabled: { get: () => true } })
 check('missing keys are reported', missing.ok === false && missing.reason === 'missing-keys')
+if (savedKeys.publicKey !== undefined) process.env.LANGFUSE_PUBLIC_KEY = savedKeys.publicKey
+if (savedKeys.secretKey !== undefined) process.env.LANGFUSE_SECRET_KEY = savedKeys.secretKey
 const disabled = __internals.resolveConnection({ enabled: { get: () => false } })
 check('disabled export is reported', disabled.ok === false && disabled.reason === 'disabled')
 
