@@ -27,7 +27,7 @@ import { dirname, join } from 'node:path'
 import { userInfo } from 'node:os'
 
 const PKG_NAME = 'dsh-langfuse-otel'
-const PKG_VERSION = '0.2.0'
+const PKG_VERSION = '0.4.0'
 
 /** Langfuse Cloud is the default endpoint; self-hosted deployments enter their own origin. */
 const CLOUD_BASE_URL = 'https://cloud.langfuse.com'
@@ -1106,6 +1106,7 @@ export function createCapture(runtime, sink, logger) {
 /** Internal shapes used by the test harness. */
 export const __internals = {
   buildTurnSpans,
+  PKG_VERSION,
   createTurn,
   stepOf,
   usageDetails,

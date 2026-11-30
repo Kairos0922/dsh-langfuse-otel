@@ -5,7 +5,10 @@
  *   ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/run.mjs [--live]
  */
 
+import { readFileSync } from 'node:fs'
 import { createCapture, __internals } from '../core.js'
+
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 const live = process.argv.includes('--live')
 const base = Date.now() - 60_000
@@ -80,6 +83,7 @@ const runtime = {
 }
 
 const batches = []
+check('scope version matches the package', __internals.PKG_VERSION === manifest.version, `${__internals.PKG_VERSION} != ${manifest.version}`)
 const capture = createCapture(
   runtime,
   spans => batches.push(spans),
