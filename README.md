@@ -15,7 +15,7 @@ Langfuse 4.x ingests traces over OTLP (`POST /api/public/otel/v1/traces`) and ha
 
 | Langfuse concept | DSH source | Reported as |
 |---|---|---|
-| **Trace** | one turn (`turn/start` … `turn/end`) | root observation of type `agent` (`agent-turn`), input = user messages, output = final answer, tagged `dsh` (plus `subagent`) |
+| **Trace** | one turn (`turn/start` … `turn/end`) | root observation of type `agent` (`invoke-agent`), input = the turn question, output = the final answer, tagged `dsh` (plus `subagent`) |
 | **Session** | DSH Session id | `langfuse.session.id` on every span, so the Sessions view groups a conversation's turns |
 | **User** | OS user name | `langfuse.user.id` on every span |
 | **Performance** | durable event timestamps | span start/end (latency) and `langfuse.observation.completion_start_time` (time to first token) |
@@ -33,7 +33,7 @@ invoke-agent          (agent)      one turn
 └── edit              (tool)
 ```
 
-Observation names are stable and low-cardinality (`invoke-agent`, `generate-response`, and the tool name), so dashboards and evaluators keep matching across turns; turn and step numbers live in observation metadata. The trace name is the constant `dsh-turn`.
+Observation names are stable and low-cardinality (`invoke-agent`, `generate-response`, and the tool name), so dashboards and evaluators keep matching across turns; turn and step numbers live in observation metadata. The trace name is a human-facing title derived from the turn's question, falling back to `dsh-turn` when a turn has no user-authored input.
 
 ## Standards and mapping
 
@@ -43,12 +43,22 @@ The payload follows three contracts at once, each used where it is authoritative
 2. **OpenTelemetry GenAI semantic conventions** for portable semantics: `gen_ai.operation.name` (`invoke_agent`, `chat`, `execute_tool`), `gen_ai.agent.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.request.temperature`, `gen_ai.request.max_tokens`, `gen_ai.request.reasoning_effort`, `gen_ai.request.stop_sequences`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `gen_ai.conversation.id`, and `gen_ai.tool.name`, `gen_ai.tool.type`, `gen_ai.tool.call.id`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`.
 3. **OpenAI Chat Completions message schema** for the JSON inside `langfuse.observation.input` and `langfuse.observation.output`: `{ role, content }`, assistant `tool_calls` with JSON-encoded `arguments`, and tool messages with `tool_call_id`. This is the message format Langfuse documents for rendering role-labeled conversations and tool cards.
 
+**Consumer contract.** Field shapes are chosen by who reads them:
+
+| Consumer | Reads | Design consequence |
+|---|---|---|
+| Human in the trace list and Sessions | trace name, root input/output | trace name is the turn question; root input/output are readable strings |
+| LLM-as-a-judge and dataset experiments | the root observation's input, output, metadata | no message-array parsing is needed; provenance is metadata |
+| Debugging | generation input/output | full OpenAI conversation plus typed reasoning parts |
+| Dashboards, filters, and API clients | observation names/types, usage, metadata | stable names and machine-readable buckets |
+
 Deliberate choices:
 
-- **Names are stable.** Langfuse's naming guidance says to keep dynamic values out of names, so the trace is always `dsh-turn`, the root observation is `invoke-agent`, each model call is `generate-response`, and each tool observation is the tool name. The turn prompt is the root input, not the trace name.
+- **Trace name is a human title.** It is the current turn's question, whitespace-collapsed and bounded to 100 characters; it falls back to `dsh-turn`. Langfuse's low-cardinality naming guidance is applied to observation names, which machines aggregate on, not to the trace title.
+- **Root input is the turn question.** Human user messages are joined with blank lines; if a turn has none, the first `goal`, `schedule`, or `agent-message` message supplies it. Injected context never becomes the question and is summarized in `langfuse.trace.metadata.input_sources`. `user_message_count` and `user_question_source` record the provenance. Root output is the final visible answer.
+- **Generation input is the conversation.** Each model call repeats the OpenAI-format history the model saw, which is what the Langfuse session view and step-level debugging need.
+- **Reasoning is a typed part.** A generation with thinking returns `content: [{ "type": "reasoning", "content": "…" }, { "type": "text", "content": "…" }]`. Langfuse's display parser renders the reasoning part as a thinking block, and the part matches the OpenTelemetry GenAI `ReasoningPart`; no ad-hoc `reasoning_content` field is sent. `reasoning_tokens` is also recorded in metadata.
 - **One authoritative copy of the conversation.** `langfuse.observation.input/output` hold the messages; the opt-in `gen_ai.input.messages`/`gen_ai.output.messages` are not duplicated, so long sessions do not double their payload. All other GenAI semantics use standard attributes.
-- **Root input is the user's request.** Only human user messages become root input; injected context is summarized in `langfuse.trace.metadata.input_sources`. Root output is the final visible answer.
-- **Reasoning is provider-standard.** The assistant message carries `reasoning_content`, the DeepSeek-compatible extension, because OpenAI's chat schema has no reasoning field; `reasoning_tokens` is also recorded in observation metadata.
 - **Usage has one exclusive shape.** `langfuse.observation.usage_details` is authoritative and its buckets are mutually exclusive; the semantic-convention usage attributes are supplied for portability, and Langfuse ignores them while the native field exists.
 - **Status follows OTel.** Failed spans set `status.code = ERROR` plus `error.type`; the generation span kind is `CLIENT`, and the root and tool spans are `INTERNAL`.
 
@@ -63,7 +73,8 @@ This plugin reports **token counts only**. It does not compute or send USD cost.
 ## Model input and output
 
 - A generation's **input** is the model-visible conversation up to that call in OpenAI message format: `system`/`user`/`developer` messages, assistant messages with `tool_calls`, and `tool` messages with `tool_call_id`. Repeating history across generations is what makes Langfuse's session view connect turns.
-- A generation's **output** is an assistant message with the visible text, `reasoning_content` for thinking, and `tool_calls` with JSON-encoded arguments.
+- The root observation's **input** is the turn question as a string and its **output** is the final visible answer, so a single-turn evaluator can map both directly.
+- A generation's **output** is an assistant message: a plain `content` string when there is no thinking, or typed `reasoning`/`text` parts when there is; `tool_calls` carry JSON-encoded arguments.
 - Long conversations are capped at 120k characters (oldest messages dropped, system prompt kept); the generation then records `input_truncated: true`.
 
 ## Requirements
@@ -118,7 +129,7 @@ Precedence: profile configuration (settings page or patch) > `LANGFUSE_*` enviro
 
 ## Verify
 
-Open Langfuse → **Tracing**. A DSH turn appears as a trace tagged `dsh`, grouped under its DSH session, with `agent-turn` as the root. Open a generation to see the model, parameters, token usage, and time to first token.
+Open Langfuse → **Tracing**. A DSH turn appears as a trace tagged `dsh`, grouped under its DSH session, with `invoke-agent` as the root. Open a generation to see the model, parameters, token usage, and time to first token.
 
 To run the contract test locally:
 

@@ -39,6 +39,7 @@ const REQUEST_TIMEOUT_MS = 10_000
 const MAX_QUEUE_BATCHES = 200
 const MAX_HISTORY_MESSAGES = 400
 const MAX_TOOL_ARGUMENT_CHARS = 4_000
+const MAX_TRACE_NAME_CHARS = 100
 
 const RETRY_DELAYS_MS = [400, 1_200]
 
@@ -49,6 +50,12 @@ const STATUS_ERROR = 2
 /** ------------------------------------------------------------------ *
  * Small helpers
  * ------------------------------------------------------------------ */
+
+/** Collapse whitespace and bound a human-facing title. */
+function clipLabel(text, limit = MAX_TRACE_NAME_CHARS) {
+  const collapsed = String(text).replace(/\s+/g, ' ').trim()
+  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit - 1)}…`
+}
 
 /** Bound a captured payload, appending a truncation notice. */
 function clipText(text, limit) {
@@ -367,11 +374,7 @@ function buildTurnSpans(turn, meta) {
   }
 
   const rootEnd = turn.endTime ?? turn.lastEventTime
-  const humanMessages = turn.userMessages.filter(item => item.sourceKind === undefined || item.sourceKind === 'user')
-  const rootMessages = humanMessages.length > 0 ? humanMessages : turn.userMessages
-  const rootInput = rootMessages.length > 0
-    ? rootMessages.map(item => ({ role: 'user', content: item.text }))
-    : undefined
+  const rootInput = meta.questionText
   const inputSources = [...new Set(turn.userMessages
     .map(item => item.sourceKind)
     .filter(kind => kind !== undefined && kind !== 'user'))]
@@ -406,6 +409,11 @@ function buildTurnSpans(turn, meta) {
       ...(inputSources.length === 0
         ? []
         : [jsonAttr('langfuse.trace.metadata.input_sources', inputSources)]),
+      intAttr('langfuse.observation.metadata.user_message_count', meta.questionMessageCount),
+      stringAttr('langfuse.observation.metadata.user_question_source', meta.questionSource),
+      ...(meta.questionTruncated === true
+        ? [{ key: 'langfuse.observation.metadata.user_question_truncated', value: { boolValue: true } }]
+        : []),
       ...(meta.dshVersion === undefined ? [] : [stringAttr('langfuse.trace.metadata.dsh_version', meta.dshVersion)]),
     ]),
   })
@@ -807,7 +815,26 @@ export function createCapture(runtime, sink, logger) {
     turn.flushed = true
     turn.reason = reason
     turn.endTime = Math.max(turn.lastEventTime, turn.startTime)
-    const traceName = 'dsh-turn'
+    const humanMessages = turn.userMessages.filter(item => item.sourceKind === undefined || item.sourceKind === 'user')
+    let questionMessages = humanMessages
+    let questionSource = humanMessages.length > 0 ? 'user' : undefined
+    if (humanMessages.length === 0) {
+      for (const kind of ['goal', 'schedule', 'agent-message']) {
+        const candidate = turn.userMessages.filter(item => item.sourceKind === kind)
+        if (candidate.length > 0) {
+          questionMessages = candidate
+          questionSource = kind
+          break
+        }
+      }
+    }
+    const joinedQuestion = questionMessages
+      .map(item => item.text.trim())
+      .filter(text => text !== '')
+      .join('\n\n')
+    const questionText = joinedQuestion === '' ? undefined : clipText(joinedQuestion, MAX_INPUT_CHARS)
+    const questionTruncated = questionText !== undefined && questionText.length !== joinedQuestion.length
+    const traceName = questionText === undefined ? 'dsh-turn' : clipLabel(questionText)
     const stepList = [...turn.steps.values()]
     if (stepList.length === 0 && turn.userMessages.length === 0) return
     const tags = ['dsh']
@@ -825,6 +852,10 @@ export function createCapture(runtime, sink, logger) {
       parentSession: state.header.parentSession,
       delegationDepth: state.header.delegationDepth,
       dshVersion: runtime.serviceVersion,
+      questionText,
+      questionSource: questionText === undefined ? undefined : questionSource,
+      questionMessageCount: questionText === undefined ? 0 : questionMessages.filter(item => item.text.trim() !== '').length,
+      questionTruncated,
     }
     let spans
     try {
@@ -913,6 +944,12 @@ export function createCapture(runtime, sink, logger) {
           const text = blocksToText(message.content, MAX_FIELD_CHARS, ['text'])
           const reasoning = blocksToText(message.content, MAX_FIELD_CHARS, ['reasoning'])
           const calls = toolCallsOf(message.content, MAX_FIELD_CHARS)
+          const assistantContent = reasoning === ''
+            ? text
+            : [
+              { type: 'reasoning', content: reasoning },
+              ...(text === '' ? [] : [{ type: 'text', content: text }]),
+            ]
           const conversation = toConversation(state.log)
           const firstChunk = completionStartTime(data.stream)
           const usage = data.usage
@@ -922,8 +959,7 @@ export function createCapture(runtime, sink, logger) {
             input: conversation.messages,
             output: {
               role: 'assistant',
-              content: text,
-              ...(reasoning === '' ? {} : { reasoning_content: reasoning }),
+              content: assistantContent,
               ...(calls.length === 0
                 ? {}
                 : {

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 — 2026-11-30
+
+Choose each field's shape from its actual consumer.
+
+- Trace name is a human-facing title from the turn question (whitespace
+  collapsed, 100 characters, fallback `dsh-turn`) instead of a constant.
+  Observation names stay stable for evaluators and dashboards.
+- The root `invoke-agent` input is the turn question as a string: human user
+  messages joined with blank lines, falling back to the first `goal`,
+  `schedule`, or `agent-message` message. Injected context never becomes the
+  question. `user_message_count`, `user_question_source`, and
+  `user_question_truncated` record provenance; root output stays the final
+  visible answer.
+- Generation reasoning is a typed `reasoning` content part rendered by
+  Langfuse as a thinking block (`reasoning` part plus `text` part), replacing
+  the ad-hoc `reasoning_content` field. Text-only outputs remain plain
+  assistant messages.
+
+
 ## 0.3.0 — 2026-11-30
 
 Standardize every reported field against Langfuse's OTLP contract, the

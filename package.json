@@ -1,6 +1,6 @@
 {
   "name": "dsh-langfuse-otel",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Langfuse-compliant OpenTelemetry traces for DeepSeek Harness: one trace per turn, with sessions, users, latency, and token usage. Configure it in the plugin settings page.",
   "type": "module",
   "license": "MIT",

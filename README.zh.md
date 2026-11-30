@@ -12,7 +12,7 @@ Langfuse 4.x 只通过 OTLP（`POST /api/public/otel/v1/traces`）接收 trace�
 
 | Langfuse 概念 | DSH 来源 | 上报字段 |
 |---|---|---|
-| **Trace** | 一个回合（`turn/start` … `turn/end`） | 根 observation 类型 `agent`（`agent-turn`），input=用户消息、output=最终回答，tag 含 `dsh`（子代理再加 `subagent`） |
+| **Trace** | 一个回合（`turn/start` … `turn/end`） | 根 observation 类型 `agent`（`invoke-agent`），input=本轮问题、output=最终回答，tag 含 `dsh`（子代理再加 `subagent`） |
 | **Session** | DSH Session id | 每个 span 都带 `langfuse.session.id`，Sessions 视图按会话归组 |
 | **User** | OS 用户名 | 每个 span 都带 `langfuse.user.id` |
 | **性能** | 事件时间戳 | span 起止时间（延迟）+ `langfuse.observation.completion_start_time`（首 token 耗时） |
@@ -30,7 +30,7 @@ invoke-agent          (agent)      一个回合
 └── edit              (tool)
 ```
 
-trace 名固定为 `dsh-turn`；observation 名保持稳定、低基数（`invoke-agent`、`generate-response`、工具名），回合/步骤编号放在 metadata 中。
+trace 名是面向人的标题，取本轮用户问题（无用户输入时回退 `dsh-turn`）；observation 名保持稳定、低基数（`invoke-agent`、`generate-response`、工具名），回合/步骤编号放在 metadata 中。
 
 ## 标准与映射
 
@@ -40,12 +40,22 @@ trace 名固定为 `dsh-turn`；observation 名保持稳定、低基数（`invok
 2. **OpenTelemetry GenAI 语义约定**（可移植语义）：`gen_ai.operation.name`（`invoke_agent`/`chat`/`execute_tool`）、`gen_ai.agent.name`、`gen_ai.provider.name`、`gen_ai.request.model`、`gen_ai.response.model`、`gen_ai.request.temperature`、`gen_ai.request.max_tokens`、`gen_ai.request.reasoning_effort`、`gen_ai.request.stop_sequences`、`gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens`、`gen_ai.usage.cache_read.input_tokens`、`gen_ai.usage.cache_write.input_tokens`、`gen_ai.conversation.id`，以及 `gen_ai.tool.name`、`gen_ai.tool.type`、`gen_ai.tool.call.id`、`gen_ai.tool.call.arguments`、`gen_ai.tool.call.result`。
 3. **OpenAI Chat Completions 消息格式**（`langfuse.observation.input/output` 的 JSON 内容）：`{ role, content }`、assistant 的 `tool_calls`（`arguments` 为 JSON 字符串）、tool 的 `tool_call_id`。这是 Langfuse 文档推荐的对话渲染格式。
 
+**消费者契约。** 字段形状由“谁读、怎么读”决定：
+
+| 消费者 | 读取内容 | 设计结论 |
+|---|---|---|
+| 人在 Tracing 列表 / Sessions 中浏览 | trace 名、根 input/output | trace 名取本轮问题；根 input/output 用可读字符串 |
+| LLM-as-a-judge / 数据集实验 | 根 observation 的 input/output/metadata | 不需要解析消息数组；来源信息放 metadata |
+| 调试 | generation input/output | 完整 OpenAI 对话 + typed reasoning part |
+| 仪表盘 / 筛选 / API | observation 名/类型、usage、metadata | 名称稳定、用量机器可读 |
+
 刻意选择：
 
-- **名称稳定**：遵循 Langfuse 命名建议，动态值不进入名称。trace 固定 `dsh-turn`，根节点 `invoke-agent`，每次模型调用 `generate-response`，工具节点用工具名；用户提示放在根 input 中。
+- **trace 名是给人看的标题**：取本轮用户问题，折叠空白、截断 100 字符，无用户输入时回退 `dsh-turn`。Langfuse 的低基数命名建议用在 observation 名（机器聚合的维度）上，而不是 trace 标题。
+- **根 input 是本轮问题**：真人 user 消息按空行拼接；没有真人消息时，按 `goal → schedule → agent-message` 取首条。注入上下文永不作为问题，只汇总到 `langfuse.trace.metadata.input_sources`；`user_message_count` / `user_question_source` 记录来源。根 output 是最终可见回答。
+- **generation input 是完整对话**：每次模型调用重复模型实际看到的 OpenAI 历史，这是 Session 视图和步骤级调试需要的。
+- **reasoning 用 typed part**：有思考时 output 为 `content: [{type:"reasoning", content:"…"}, {type:"text", content:"…"}]`；Langfuse 展示解析器会把它渲染成 thinking 块，也对应 OpenTelemetry GenAI 的 ReasoningPart；不再发送自定义 `reasoning_content`。metadata 仍记录 `reasoning_tokens`。
 - **对话只存一份权威副本**：消息放在 `langfuse.observation.input/output`，不重复发送 opt-in 的 `gen_ai.input.messages/output.messages`，避免长会话 payload 翻倍；其余 GenAI 语义使用标准属性。
-- **根 input 是用户请求**：只有真人 user 消息进入根 input，注入的上下文汇总到 `langfuse.trace.metadata.input_sources`；根 output 是最终可见回答。
-- **reasoning 使用 provider 标准**：assistant 消息带 `reasoning_content`（DeepSeek 兼容扩展，OpenAI chat schema 没有 reasoning 字段），同时在 metadata 记录 `reasoning_tokens`。
 - **usage 只有一份互斥口径**：`langfuse.observation.usage_details` 为权威且各桶互斥；同时发送语义约定 usage 属性用于可移植性，Langfuse 在存在原生字段时会忽略它们。
 - **状态遵循 OTel**：失败 span 设置 `status.code = ERROR` 与 `error.type`；generation 的 span kind 为 `CLIENT`，根节点和工具节点为 `INTERNAL`。
 
@@ -58,7 +68,8 @@ trace 名固定为 `dsh-turn`；observation 名保持稳定、低基数（`invok
 ## 模型输入输出
 
 - generation 的 input 是截至该次调用的完整对话（OpenAI 消息格式）：`system`/`user`/`developer`、带 `tool_calls` 的 assistant、带 `tool_call_id` 的 tool 消息。
-- generation 的 output 是 assistant 消息：可见文本在 `content`，思考内容在 `reasoning_content`，工具调用在 `tool_calls`。
+- 根 observation 的 **input** 是本轮问题字符串，**output** 是最终可见回答，单轮评估可直接映射。
+- generation 的 **output** 是 assistant 消息：无思考时 `content` 为字符串；有思考时 `content` 为 `reasoning`/`text` 的 typed parts；`tool_calls` 照常携带 JSON 参数。
 - 超长对话按 120k 字符截断（优先丢弃最旧消息、保留 system），并标记 `input_truncated: true`。
 
 ## 环境要求
@@ -113,7 +124,7 @@ dsh --profile headless --patch ./examples/headless.patch.yml "run the tests"
 
 ## 验证
 
-打开 Langfuse → **Tracing**：每个 DSH 回合是一条带 `dsh` 标签的 trace，按 DSH session 归组，根节点为 `agent-turn`。打开 generation 可查看模型、参数、token 用量和首 token 耗时。
+打开 Langfuse → **Tracing**：每个 DSH 回合是一条带 `dsh` 标签的 trace，按 DSH session 归组，根节点为 `invoke-agent`。打开 generation 可查看模型、参数、token 用量和首 token 耗时。
 
 本地契约测试：
 
